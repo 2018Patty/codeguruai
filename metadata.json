@@ -1,0 +1,5 @@
+{
+  "name": "CodeGuru AI",
+  "description": "An AI-powered web programming tutor that generates practice problems for HTML, CSS, JS, and React, corrects your code, and provides documentation links via Google Search grounding.",
+  "requestFramePermissions": []
+}

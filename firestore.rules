@@ -1,0 +1,257 @@
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: users
+// Document ID: {uid}
+// Fields:
+//   - uid: string (required) - Firebase Auth UID
+//   - username: string (required) - User's chosen username
+//   - name: string (required) - User's display name
+//   - role: string (required) - 'ADMIN' or 'MEMBER'
+//   - totalSolved: number (required) - Total number of quizzes solved
+//   - totalViewed: number (required) - Total number of quizzes viewed
+//   - createdAt: number (required) - Timestamp of account creation
+//
+// Collection: quizHistory
+// Document ID: {historyId}
+// Fields:
+//   - uid: string (required) - UID of the user who took the quiz
+//   - topic: string (required) - Topic of the quiz
+//   - difficulty: string (required) - Difficulty level
+//   - isCorrect: boolean (required) - Success status
+//   - attempts: number (required) - Number of attempts
+//   - timeSpent: number (required) - Time spent in seconds
+//   - timestamp: number (required) - When the quiz was completed
+//   - questionCode: string (optional) - Running exercise code, e.g. Q001 (from counters/quizHistory)
+//   - draftCode: string (optional) - Unsubmitted editor contents saved when the exercise was closed
+//   - lastActiveAt: number (optional) - Last time the exercise was closed or resumed
+//   - resumeCount: number (optional) - Times the learner continued this exercise later
+//
+// Collection: counters
+// Document ID: quizHistory
+// Fields:
+//   - next: number (required) - Last running number issued to a quizHistory record
+//
+// Collection: quizFeedback
+// Document ID: {feedbackId}
+// Fields:
+//   - historyId: string (required) - Links back to the quizHistory document for this attempt
+//   - uid: string (required) - UID of the user who submitted the attempt
+//   - attemptNumber: number (required) - Which attempt (1-based) this feedback belongs to
+//   - isCorrect: boolean (required) - Whether this specific attempt was correct
+//   - feedback: string (required) - The AI's Socratic feedback message for this attempt
+//   - userCode: string (optional) - The code submitted in this attempt
+//   - timestamp: number (required) - When this attempt was submitted
+//
+// Collection: chatHistory
+// Document ID: {chatId}
+// Fields:
+//   - historyId: string (required) - Links back to the quizHistory document of the exercise
+//   - uid: string (required) - UID of the user who asked
+//   - messageNumber: number (required) - 1-based order of the question within the exercise
+//   - question: string (required) - The learner's question to the AI chatbot
+//   - answer: string (required) - The AI chatbot's answer
+//   - codeAtQuestion: string (optional) - Editor contents when the question was asked
+//   - usage: map (optional) - promptTokens / completionTokens / totalTokens of the answer
+//   - questionTimestamp / answerTimestamp: number (required)
+//
+// ===============================================================
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (request.auth.token.email == "patwarin@gmail.com" ||
+         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'ADMIN'));
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'username', 'name', 'role', 'totalSolved', 'totalViewed', 'createdAt']) &&
+             data.uid is string &&
+             data.username is string && data.username.size() > 0 && data.username.size() < 50 &&
+             data.name is string && data.name.size() > 0 && data.name.size() < 100 &&
+             data.role in ['ADMIN', 'MEMBER'] &&
+             data.totalSolved is number &&
+             data.totalViewed is number &&
+             data.createdAt is number;
+    }
+
+    function isValidQuizHistory(data) {
+      return data.keys().hasAll(['uid', 'topic', 'title', 'difficulty', 'isCorrect', 'attempts', 'timeSpent', 'timestamp']) &&
+             data.uid is string &&
+             data.topic is string &&
+             data.title is string &&
+             (!('description' in data) || data.description is string) &&
+             data.difficulty is string &&
+             data.isCorrect is bool &&
+             data.attempts is number &&
+             data.timeSpent is number &&
+             data.timestamp is number &&
+             (!('usage' in data) || (
+               data.usage is map &&
+               data.usage.promptTokens is number &&
+               data.usage.completionTokens is number &&
+               data.usage.totalTokens is number
+             )) &&
+             (!('initialCode' in data) || data.initialCode is string) &&
+             (!('requirements' in data) || data.requirements is list) &&
+             (!('expectedOutput' in data) || data.expectedOutput is string) &&
+             (!('expectedOutputImage' in data) || data.expectedOutputImage is string) &&
+             (!('startedAt' in data) || data.startedAt is number) &&
+             (!('questionCode' in data) || data.questionCode is string) &&
+             (!('draftCode' in data) || data.draftCode is string) &&
+             (!('lastActiveAt' in data) || data.lastActiveAt is number) &&
+             (!('resumeCount' in data) || data.resumeCount is number);
+    }
+
+    function isValidFeedback(data) {
+      return data.keys().hasAll(['historyId', 'uid', 'topic', 'title', 'difficulty', 'attemptNumber', 'isCorrect', 'feedback', 'correctedCode', 'errorLines', 'sources', 'timestamp']) &&
+             data.historyId is string &&
+             data.uid is string &&
+             data.topic is string &&
+             data.title is string &&
+             data.difficulty is string &&
+             data.attemptNumber is number &&
+             data.isCorrect is bool &&
+             data.feedback is string &&
+             data.correctedCode is string &&
+             data.errorLines is list &&
+             data.sources is list &&
+             data.timestamp is number &&
+             (!('userCode' in data) || data.userCode is string) &&
+             (!('usage' in data) || (
+               data.usage is map &&
+               data.usage.promptTokens is number &&
+               data.usage.completionTokens is number &&
+               data.usage.totalTokens is number
+             ));
+    }
+
+    function isValidChat(data) {
+      return data.keys().hasAll(['historyId', 'uid', 'topic', 'title', 'difficulty', 'messageNumber', 'question', 'answer', 'questionTimestamp', 'answerTimestamp']) &&
+             data.historyId is string &&
+             data.uid is string &&
+             data.topic is string &&
+             data.title is string &&
+             data.difficulty is string &&
+             data.messageNumber is number &&
+             data.question is string &&
+             data.answer is string &&
+             data.questionTimestamp is number &&
+             data.answerTimestamp is number &&
+             (!('codeAtQuestion' in data) || data.codeAtQuestion is string) &&
+             (!('usage' in data) || (
+               data.usage is map &&
+               data.usage.promptTokens is number &&
+               data.usage.completionTokens is number &&
+               data.usage.totalTokens is number
+             ));
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      
+      allow create: if isOwner(uid) && 
+                      request.auth.token.firebase.sign_in_provider != 'anonymous' &&
+                      isValidUser(request.resource.data) && 
+                      request.resource.data.role == 'MEMBER' &&
+                      request.resource.data.totalSolved == 0 &&
+                      request.resource.data.totalViewed == 0;
+                      
+      allow update: if isAdmin() || 
+                      (isOwner(uid) && 
+                       isValidUser(request.resource.data) &&
+                       request.resource.data.role == resource.data.role &&
+                       request.resource.data.uid == resource.data.uid &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       request.resource.data.username == resource.data.username);
+                       
+      allow delete: if isAdmin();
+    }
+
+    match /quizHistory/{historyId} {
+      allow read: if isAuthenticated() && (resource.data.uid == request.auth.uid || isAdmin());
+      
+      allow create: if isAuthenticated() && 
+                      request.resource.data.uid == request.auth.uid &&
+                      isValidQuizHistory(request.resource.data);
+                      
+      allow update: if (isAuthenticated() && 
+                       resource.data.uid == request.auth.uid &&
+                       isValidQuizHistory(request.resource.data)) ||
+                      // Admin may only add the running code to older records
+                      (isAdmin() &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['questionCode']) &&
+                       request.resource.data.questionCode is string);
+
+      allow delete: if isAdmin();
+    }
+
+    // Linked to quizHistory via historyId; one immutable record per submission attempt.
+    match /quizFeedback/{feedbackId} {
+      allow read: if isAuthenticated() && (resource.data.uid == request.auth.uid || isAdmin());
+
+      allow create: if isAuthenticated() &&
+                      request.resource.data.uid == request.auth.uid &&
+                      isValidFeedback(request.resource.data);
+
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // AI chatbot question/answer log, linked to quizHistory via historyId; immutable.
+    match /chatHistory/{chatId} {
+      allow read: if isAuthenticated() && (resource.data.uid == request.auth.uid || isAdmin());
+
+      allow create: if isAuthenticated() &&
+                      request.resource.data.uid == request.auth.uid &&
+                      isValidChat(request.resource.data);
+
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // Running number for exercise codes (Q001, ...); may only ever move forward by one.
+    match /counters/{counterId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+                      request.resource.data.keys().hasOnly(['next']) &&
+                      request.resource.data.next is int && request.resource.data.next >= 1;
+      allow update: if isAuthenticated() &&
+                      request.resource.data.keys().hasOnly(['next']) &&
+                      request.resource.data.next == resource.data.next + 1;
+      allow delete: if false;
+    }
+
+    match /systemStats/{docId} {
+      allow read: if isAdmin();
+      allow write: if isAuthenticated(); // Allow all users to increment stats
+    }
+    
+    // Default deny
+    match /{path=**} {
+      allow read, write: if false;
+    }
+  }
+}
